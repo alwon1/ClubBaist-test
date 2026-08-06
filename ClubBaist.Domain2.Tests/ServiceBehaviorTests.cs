@@ -196,6 +196,107 @@ public class MembershipApplicationServiceTests
         var persisted = await db.MembershipApplications.SingleAsync(item => item.Email == "notsponsor@test.com");
         Assert.IsFalse(await applicationService.ConfirmSponsorEndorsementAsync(persisted.Id, unrelated.Id));
     }
+
+    [TestMethod]
+    public async Task DenyApplicationAsync_ValidApplication_UpdatesStatusAndReturnsTrue()
+    {
+        await using var host = await Domain2TestHost.CreateAsync();
+        await using var scope = host.CreateScope();
+        var provider = scope.ServiceProvider;
+
+        var db = provider.GetRequiredService<AppDbContext>();
+        var userManager = provider.GetRequiredService<UserManager<ClubBaistUser>>();
+        var applicationService = provider.GetRequiredService<MembershipApplicationService>();
+
+        var shareholder = await Domain2TestData.CreateMembershipLevelAsync(db, "SH", "Shareholder");
+        var associate = await Domain2TestData.CreateMembershipLevelAsync(db, "AS", "Associate");
+        var sponsor1 = await Domain2TestData.CreateMemberAsync(userManager, db, shareholder, "sponsor1@test.com", "Sponsor", "One");
+        var sponsor2 = await Domain2TestData.CreateMemberAsync(userManager, db, shareholder, "sponsor2@test.com", "Sponsor", "Two");
+
+        var application = Domain2TestData.CreateApplication(associate, sponsor1.Id, sponsor2.Id, email: "deny-me@test.com");
+        Assert.IsTrue(await applicationService.SubmitMembershipApplicationAsync(application));
+
+        var persisted = await db.MembershipApplications.SingleAsync(item => item.Email == "deny-me@test.com");
+        var denied = await applicationService.DenyApplicationAsync(persisted.Id);
+
+        Assert.IsTrue(denied);
+        var updated = await db.MembershipApplications.AsNoTracking().SingleAsync(item => item.Id == persisted.Id);
+        Assert.AreEqual(ApplicationStatus.Denied, updated.Status);
+    }
+
+    [TestMethod]
+    public async Task DenyApplicationAsync_NonExistentApplication_ReturnsFalse()
+    {
+        await using var host = await Domain2TestHost.CreateAsync();
+        await using var scope = host.CreateScope();
+        var provider = scope.ServiceProvider;
+
+        var applicationService = provider.GetRequiredService<MembershipApplicationService>();
+
+        var result = await applicationService.DenyApplicationAsync(9999);
+        Assert.IsFalse(result);
+    }
+
+    [TestMethod]
+    public async Task DenyApplicationAsync_AlreadyAccepted_ReturnsFalse()
+    {
+        await using var host = await Domain2TestHost.CreateAsync();
+        await using var scope = host.CreateScope();
+        var provider = scope.ServiceProvider;
+
+        var db = provider.GetRequiredService<AppDbContext>();
+        var userManager = provider.GetRequiredService<UserManager<ClubBaistUser>>();
+        var applicationService = provider.GetRequiredService<MembershipApplicationService>();
+
+        var shareholder = await Domain2TestData.CreateMembershipLevelAsync(db, "SH", "Shareholder");
+        var associate = await Domain2TestData.CreateMembershipLevelAsync(db, "AS", "Associate");
+        var sponsor1 = await Domain2TestData.CreateMemberAsync(userManager, db, shareholder, "sponsor1@test.com", "Sponsor", "One");
+        var sponsor2 = await Domain2TestData.CreateMemberAsync(userManager, db, shareholder, "sponsor2@test.com", "Sponsor", "Two");
+
+        var application = Domain2TestData.CreateApplication(associate, sponsor1.Id, sponsor2.Id, email: "accepted@test.com");
+        Assert.IsTrue(await applicationService.SubmitMembershipApplicationAsync(application));
+
+        var persisted = await db.MembershipApplications.SingleAsync(item => item.Email == "accepted@test.com");
+
+        // Manually set to accepted
+        persisted.Status = ApplicationStatus.Accepted;
+        await db.SaveChangesAsync();
+
+        var result = await applicationService.DenyApplicationAsync(persisted.Id);
+        Assert.IsFalse(result);
+
+        var updated = await db.MembershipApplications.AsNoTracking().SingleAsync(item => item.Id == persisted.Id);
+        Assert.AreEqual(ApplicationStatus.Accepted, updated.Status);
+    }
+
+    [TestMethod]
+    public async Task DenyApplicationAsync_AlreadyDenied_ReturnsFalse()
+    {
+        await using var host = await Domain2TestHost.CreateAsync();
+        await using var scope = host.CreateScope();
+        var provider = scope.ServiceProvider;
+
+        var db = provider.GetRequiredService<AppDbContext>();
+        var userManager = provider.GetRequiredService<UserManager<ClubBaistUser>>();
+        var applicationService = provider.GetRequiredService<MembershipApplicationService>();
+
+        var shareholder = await Domain2TestData.CreateMembershipLevelAsync(db, "SH", "Shareholder");
+        var associate = await Domain2TestData.CreateMembershipLevelAsync(db, "AS", "Associate");
+        var sponsor1 = await Domain2TestData.CreateMemberAsync(userManager, db, shareholder, "sponsor1@test.com", "Sponsor", "One");
+        var sponsor2 = await Domain2TestData.CreateMemberAsync(userManager, db, shareholder, "sponsor2@test.com", "Sponsor", "Two");
+
+        var application = Domain2TestData.CreateApplication(associate, sponsor1.Id, sponsor2.Id, email: "already-denied@test.com");
+        Assert.IsTrue(await applicationService.SubmitMembershipApplicationAsync(application));
+
+        var persisted = await db.MembershipApplications.SingleAsync(item => item.Email == "already-denied@test.com");
+
+        // Deny once
+        Assert.IsTrue(await applicationService.DenyApplicationAsync(persisted.Id));
+
+        // Deny again
+        var result = await applicationService.DenyApplicationAsync(persisted.Id);
+        Assert.IsFalse(result);
+    }
 }
 
 [TestClass]
