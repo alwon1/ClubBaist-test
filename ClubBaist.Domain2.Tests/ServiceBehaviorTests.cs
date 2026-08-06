@@ -292,10 +292,15 @@ public class MembershipApplicationServiceTests
 
         // Deny once
         Assert.IsTrue(await applicationService.DenyApplicationAsync(persisted.Id));
+        var afterFirstDeny = await db.MembershipApplications.AsNoTracking().SingleAsync(item => item.Id == persisted.Id);
+        Assert.AreEqual(ApplicationStatus.Denied, afterFirstDeny.Status);
 
         // Deny again
         var result = await applicationService.DenyApplicationAsync(persisted.Id);
         Assert.IsFalse(result);
+
+        var afterSecondDeny = await db.MembershipApplications.AsNoTracking().SingleAsync(item => item.Id == persisted.Id);
+        Assert.AreEqual(ApplicationStatus.Denied, afterSecondDeny.Status);
     }
 }
 
